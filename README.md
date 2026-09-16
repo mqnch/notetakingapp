@@ -1,6 +1,6 @@
 # note taking app
 
-Lightweight native macOS Markdown notes app for CS class notes.
+Lightweight native macOS Markdown notes app
 
 ## Requirements
 
