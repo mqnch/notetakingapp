@@ -5,7 +5,7 @@ struct MarkdownEditor: View {
     @Binding var text: String
     var noteURL: URL?
     var importImages: ([ImageImport]) -> String?
-    var onPreviewScroll: (PreviewScrollFollow) -> Void = { _ in }
+    var scrollSync: ScrollSyncController
     var onChange: (String) -> Void
     @StateObject private var dropHandle = EditorDropHandle()
 
@@ -14,7 +14,7 @@ struct MarkdownEditor: View {
             text: $text,
             noteURL: noteURL,
             importImages: importImages,
-            onPreviewScroll: onPreviewScroll,
+            scrollSync: scrollSync,
             onChange: onChange,
             dropHandle: dropHandle
         )
@@ -29,7 +29,7 @@ private struct EditorTextView: NSViewRepresentable {
     @Binding var text: String
     var noteURL: URL?
     var importImages: ([ImageImport]) -> String?
-    var onPreviewScroll: (PreviewScrollFollow) -> Void
+    var scrollSync: ScrollSyncController
     var onChange: (String) -> Void
     var dropHandle: EditorDropHandle
 
@@ -97,11 +97,8 @@ private struct EditorTextView: NSViewRepresentable {
         scroll.registerForDraggedTypes(textView.registeredDraggedTypes)
 
         scroll.documentView = textView
-        scroll.contentView.postsBoundsChangedNotifications = true
-        textView.postsFrameChangedNotifications = true
         context.coordinator.noteURL = noteURL
-        context.coordinator.startObserving(scroll: scroll, textView: textView)
-        context.coordinator.reportPreviewFollow(from: textView)
+        scrollSync.attach(scroll, as: .editor)
         dropHandle.textView = textView
         return scroll
     }
@@ -114,6 +111,7 @@ private struct EditorTextView: NSViewRepresentable {
         }
         context.coordinator.parent = self
         dropHandle.textView = textView
+        scrollSync.attach(scroll, as: .editor)
 
         if context.coordinator.noteURL != noteURL {
             context.coordinator.noteURL = noteURL
@@ -123,8 +121,7 @@ private struct EditorTextView: NSViewRepresentable {
             MarkdownHighlighter.highlight(textView)
             textView.setSelectedRange(NSRange(location: 0, length: 0))
             textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
-            context.coordinator.invalidateLastFollow()
-            context.coordinator.reportPreviewFollow(from: textView)
+            scrollSync.reset()
             return
         }
 
@@ -143,52 +140,10 @@ private struct EditorTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: EditorTextView
         var noteURL: URL?
-        private var boundsObserver: NSObjectProtocol?
-        private var frameObserver: NSObjectProtocol?
-        private var lastFollow = PreviewScrollFollow(progress: -1)
 
         init(_ parent: EditorTextView) {
             self.parent = parent
             self.noteURL = parent.noteURL
-        }
-
-        deinit {
-            stopObserving()
-        }
-
-        func startObserving(scroll: NSScrollView, textView: NSTextView) {
-            stopObserving()
-            boundsObserver = NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification,
-                object: scroll.contentView,
-                queue: .main
-            ) { [weak self, weak textView] _ in
-                guard let self, let textView else { return }
-                self.reportPreviewFollow(from: textView)
-            }
-            frameObserver = NotificationCenter.default.addObserver(
-                forName: NSView.frameDidChangeNotification,
-                object: textView,
-                queue: .main
-            ) { [weak self, weak textView] _ in
-                guard let self, let textView else { return }
-                self.reportPreviewFollow(from: textView)
-            }
-        }
-
-        func invalidateLastFollow() {
-            lastFollow = PreviewScrollFollow(progress: -1)
-        }
-
-        func reportPreviewFollow(from textView: NSTextView) {
-            let follow = PreviewScrollFollow(
-                progress: Self.scrollProgress(for: textView),
-                pinToBottom: Self.isEditingAtBottom(textView)
-            )
-            guard abs(follow.progress - lastFollow.progress) > 0.001
-                    || follow.pinToBottom != lastFollow.pinToBottom else { return }
-            lastFollow = follow
-            parent.onPreviewScroll(follow)
         }
 
         func textDidChange(_ notification: Notification) {
@@ -197,49 +152,7 @@ private struct EditorTextView: NSViewRepresentable {
             parent.onChange(textView.string)
             guard !textView.hasMarkedText() else { return }
             MarkdownHighlighter.highlight(textView)
-            reportPreviewFollow(from: textView)
-            DispatchQueue.main.async { [weak self, weak textView] in
-                guard let self, let textView else { return }
-                self.reportPreviewFollow(from: textView)
-            }
-        }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            reportPreviewFollow(from: textView)
-        }
-
-        private func stopObserving() {
-            if let boundsObserver {
-                NotificationCenter.default.removeObserver(boundsObserver)
-            }
-            if let frameObserver {
-                NotificationCenter.default.removeObserver(frameObserver)
-            }
-            boundsObserver = nil
-            frameObserver = nil
-        }
-
-        private static func scrollProgress(for textView: NSTextView) -> CGFloat {
-            let visible = textView.visibleRect
-            let overflow = textView.bounds.height - visible.height
-            guard overflow > 1 else { return 0 }
-            let raw: CGFloat
-            if textView.isFlipped {
-                raw = visible.origin.y / overflow
-            } else {
-                raw = 1 - visible.origin.y / overflow
-            }
-            return min(1, max(0, raw))
-        }
-
-        private static func isEditingAtBottom(_ textView: NSTextView) -> Bool {
-            let ns = textView.string as NSString
-            let length = ns.length
-            guard length > 0 else { return true }
-            let caret = min(NSMaxRange(textView.selectedRange()), length)
-            let lastLine = ns.lineRange(for: NSRange(location: length - 1, length: 0))
-            return caret >= lastLine.location
+            parent.scrollSync.editorDidEdit()
         }
     }
 }

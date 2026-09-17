@@ -21,7 +21,7 @@ struct ContentView: View {
     @State private var shellExpanded = false
     @State private var shellFocusTick = 0
     @State private var liveShellHeight: Double
-    @State private var previewScroll = PreviewScrollFollow()
+    @StateObject private var scrollSync = ScrollSyncController()
 
     init() {
         let defaults = UserDefaults.standard
@@ -221,7 +221,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: store.selectedNoteURL) { _, _ in
-            previewScroll = PreviewScrollFollow()
+            scrollSync.reset()
         }
     }
 
@@ -319,7 +319,7 @@ struct ContentView: View {
                     text: $store.editorText,
                     noteURL: store.selectedNoteURL,
                     importImages: { store.importImages($0) },
-                    onPreviewScroll: { previewScroll = $0 }
+                    scrollSync: scrollSync
                 ) { text in
                     store.updateEditorText(text)
                 }
@@ -327,7 +327,7 @@ struct ContentView: View {
                 MarkdownPreview(
                     markdown: store.editorText,
                     noteURL: store.selectedNoteURL,
-                    scrollFollow: previewScroll,
+                    scrollSync: scrollSync,
                     onDropImages: { providers in
                         Task { @MainActor in
                             let imports = await ImageImport.load(from: providers)
