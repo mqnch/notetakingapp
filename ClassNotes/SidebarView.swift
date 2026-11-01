@@ -129,6 +129,8 @@ struct SidebarView: View {
             }
             .padding(.horizontal, isCollapsed ? 8 : 12)
             .padding(.vertical, 8)
+            // Inside the scroll view, so it can find it.
+            .background(OverlayScrollers())
 
             Color.clear
                 .frame(maxWidth: .infinity)

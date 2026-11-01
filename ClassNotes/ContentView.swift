@@ -6,7 +6,6 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedItem: SidebarItem? = .root
     @State private var showSearch = false
-    @State private var showQuickOpen = false
     @State private var renameTarget: RenameTarget?
     @State private var newName = ""
     @State private var showNewFolderAlert = false
@@ -15,13 +14,6 @@ struct ContentView: View {
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @AppStorage("sidebarWidth") private var sidebarWidth = 240.0
     @State private var liveSidebarWidth: Double
-    @AppStorage("layout.editorSplitFraction") private var editorSplitFraction = 0.5
-    @AppStorage("layout.shellHeight") private var shellHeight = 200.0
-    @StateObject private var shell = NotesShell()
-    @State private var shellExpanded = false
-    @State private var shellFocusTick = 0
-    @State private var liveShellHeight: Double
-    @StateObject private var scrollSync = ScrollSyncController()
 
     init() {
         let defaults = UserDefaults.standard
@@ -29,10 +21,6 @@ struct ContentView: View {
             ? 240
             : defaults.double(forKey: "sidebarWidth")
         _liveSidebarWidth = State(initialValue: min(360, max(180, savedWidth)))
-        let savedShell = defaults.object(forKey: "layout.shellHeight") == nil
-            ? 200
-            : defaults.double(forKey: "layout.shellHeight")
-        _liveShellHeight = State(initialValue: min(420, max(120, savedShell)))
     }
 
     /// Folder path where new notes/folders are created, based on sidebar selection.
@@ -41,95 +29,71 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                SidebarView(
-                store: store,
-                selectedItem: $selectedItem,
-                isCollapsed: $sidebarCollapsed,
-                onNewNote: { store.createNote(inFolder: creationFolderPath) },
-                onNewFolder: {
-                    newFolderName = ""
-                    showNewFolderAlert = true
-                },
-                onRequestRenameNote: { note in
-                    renameTarget = .note(note)
-                    newName = note.title
-                },
-                onRequestRenameFolder: { path in
-                    renameTarget = .folder(path)
-                    newName = (path as NSString).lastPathComponent
-                },
-                onRequestDeleteNote: { note in
-                    deleteConfirmation = .note(note)
-                },
-                onRequestDeleteFolder: { path in
-                    deleteConfirmation = .folder(path)
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                headerBackground
+                    .frame(height: proxy.safeAreaInsets.top)
+
+                HStack(spacing: 0) {
+                    SidebarView(
+                    store: store,
+                    selectedItem: $selectedItem,
+                    isCollapsed: $sidebarCollapsed,
+                    onNewNote: { store.createNote(inFolder: creationFolderPath) },
+                    onNewFolder: {
+                        newFolderName = ""
+                        showNewFolderAlert = true
+                    },
+                    onRequestRenameNote: { note in
+                        renameTarget = .note(note)
+                        newName = note.title
+                    },
+                    onRequestRenameFolder: { path in
+                        renameTarget = .folder(path)
+                        newName = (path as NSString).lastPathComponent
+                    },
+                    onRequestDeleteNote: { note in
+                        deleteConfirmation = .note(note)
+                    },
+                    onRequestDeleteFolder: { path in
+                        deleteConfirmation = .folder(path)
+                    }
+                )
+                .frame(
+                    width: sidebarCollapsed ? SidebarCollapse.width : CGFloat(liveSidebarWidth),
+                    alignment: .top
+                )
+                .clipped()
+
+                SidebarResizeHandle(
+                    width: $liveSidebarWidth,
+                    enabled: !sidebarCollapsed,
+                    onResizeEnded: { sidebarWidth = $0 }
+                )
+
+                detailPane
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppTheme.content)
                 }
-            )
-            .frame(
-                width: sidebarCollapsed ? SidebarCollapse.width : CGFloat(liveSidebarWidth),
-                alignment: .top
-            )
-            .clipped()
 
-            SidebarResizeHandle(
-                width: $liveSidebarWidth,
-                enabled: !sidebarCollapsed,
-                onResizeEnded: { sidebarWidth = $0 }
-            )
-
-            detailPane
-                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppTheme.content)
             }
-
-            NotesShellView(
-                store: store,
-                shell: shell,
-                cwd: creationFolderPath,
-                focusTick: shellFocusTick,
-                isExpanded: $shellExpanded,
-                expandedHeight: $liveShellHeight,
-                onResizeEnded: { shellHeight = $0 },
-                onChangeDirectory: { path in
-                    selectedItem = path.isEmpty ? .root : .folder(path)
+            .overlay(alignment: .top) {
+                if showSearch {
+                    SearchPanel(store: store, isPresented: $showSearch)
+                        .padding(.top, proxy.safeAreaInsets.top + 6)
                 }
-            )
-            .frame(
-                height: shellExpanded ? CGFloat(liveShellHeight) : ShellBar.collapsedHeight,
-                alignment: .bottom
-            )
-            .clipped()
+            }
+            // The header band sits under the toolbar, behind the traffic lights.
+            .ignoresSafeArea(.container, edges: .top)
         }
         .animation(SidebarCollapse.animation, value: sidebarCollapsed)
-        .animation(ShellBar.animation, value: shellExpanded)
         .frame(minWidth: 900, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity)
         .background(WindowChrome(
             title: windowTitle,
             sidebarExclusionWidth: (sidebarCollapsed ? SidebarCollapse.width : CGFloat(liveSidebarWidth)) + 8
         ))
         .preferredColorScheme(.dark)
-        .toolbar {
-            if #available(macOS 26.0, *) {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    toolbarActions
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    toolbarActions
-                }
-            }
-        }
-        .toolbarBackground(.hidden, for: .windowToolbar)
-        .modifier(HideWindowTitle())
-        .sheet(isPresented: $showSearch) {
-            SearchView(store: store, isPresented: $showSearch)
-        }
-        .sheet(isPresented: $showQuickOpen) {
-            QuickOpenView(store: store, isPresented: $showQuickOpen)
-        }
+        .background(HeaderToolbarInstaller(store: store))
         .alert("Rename", isPresented: Binding(
             get: { renameTarget != nil },
             set: { if !$0 { renameTarget = nil } }
@@ -174,7 +138,7 @@ struct ContentView: View {
             showSearch = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .classNotesQuickOpen)) { _ in
-            showQuickOpen = true
+            showSearch = true
         }
         .onReceive(NotificationCenter.default.publisher(for: .classNotesNewFolder)) { _ in
             newFolderName = ""
@@ -183,15 +147,6 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .classNotesNewNote)) { _ in
             store.createNote(inFolder: creationFolderPath)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .classNotesToggleShell)) { _ in
-            toggleShell()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .classNotesEditorFocused)) { _ in
-            guard shellExpanded else { return }
-            withAnimation(ShellBar.animation) {
-                shellExpanded = false
-            }
-        }
         .background(KeyboardCommands(
             onNewNote: { store.createNote(inFolder: creationFolderPath) },
             onNewFolder: {
@@ -199,14 +154,13 @@ struct ContentView: View {
                 showNewFolderAlert = true
             },
             onSearch: { showSearch = true },
-            onQuickOpen: { showQuickOpen = true },
-            onTogglePreview: { store.showPreview.toggle() },
+            onQuickOpen: { showSearch = true },
+            onToggleSyntax: { store.showSyntax.toggle() },
             onToggleSidebar: {
                 withAnimation(SidebarCollapse.animation) {
                     sidebarCollapsed.toggle()
                 }
             },
-            onToggleShell: toggleShell,
             onSave: { store.saveIfNeededImmediately() },
             canEdit: store.rootURL != nil
         ))
@@ -219,9 +173,6 @@ struct ContentView: View {
             if phase != .active {
                 store.saveIfNeededImmediately()
             }
-        }
-        .onChange(of: store.selectedNoteURL) { _, _ in
-            scrollSync.reset()
         }
     }
 
@@ -240,63 +191,15 @@ struct ContentView: View {
         return AppName.display
     }
 
-    @ViewBuilder
-    private var toolbarActions: some View {
-        if store.selectedNoteURL != nil {
-            Text(store.hasUnsavedChanges ? "Editing" : "Saved")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.tertiary)
-                .help(store.hasUnsavedChanges ? "Autosaves while you type, and on quit" : "All changes saved to disk")
-        }
-
-        Button {
-            store.pickNotesFolder()
-        } label: {
-            Image(systemName: "folder.badge.gearshape")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help("Choose notes folder")
-
-        Toggle(isOn: $store.showPreview) {
-            Image(systemName: "eye")
-        }
-        .toggleStyle(.button)
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help("Preview (⇧⌘P)")
-        .disabled(store.selectedNoteURL == nil)
-
-        Button {
-            if let url = store.selectedNoteURL {
-                store.revealInFinder(url)
+    /// Full-width band behind the toolbar, so the header reads as one bar
+    /// across the whole window. The toolbar on top of it does the clicking:
+    /// SwiftUI content in the title bar strip doesn't reliably get clicks.
+    private var headerBackground: some View {
+        AppTheme.sidebar
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(AppTheme.divider).frame(height: 1)
             }
-        } label: {
-            Image(systemName: "folder")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help("Reveal in Finder")
-        .disabled(store.selectedNoteURL == nil)
-
-        Button {
-            if let url = store.selectedNoteURL {
-                store.openInDefaultEditor(url)
-            }
-        } label: {
-            Image(systemName: "arrow.up.forward.app")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help("Open externally")
-        .disabled(store.selectedNoteURL == nil)
-
-        Button(action: toggleShell) {
-            Image(systemName: "terminal")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(shellExpanded ? .primary : .secondary)
-        .help(shellExpanded ? "Collapse Shell (⌃`)" : "Focus Shell (⌃`)")
+            .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -314,30 +217,13 @@ struct ContentView: View {
         } else if store.selectedNoteURL == nil {
             emptyDetailPane(title: "No note selected", subtitle: "⌘N for a new note.")
         } else {
-            EditorPreviewSplit(editorFraction: $editorSplitFraction, showPreview: store.showPreview) {
-                MarkdownEditor(
-                    text: $store.editorText,
-                    noteURL: store.selectedNoteURL,
-                    importImages: { store.importImages($0) },
-                    scrollSync: scrollSync
-                ) { text in
-                    store.updateEditorText(text)
-                }
-            } preview: {
-                MarkdownPreview(
-                    markdown: store.editorText,
-                    noteURL: store.selectedNoteURL,
-                    scrollSync: scrollSync,
-                    onDropImages: { providers in
-                        Task { @MainActor in
-                            let imports = await ImageImport.load(from: providers)
-                            if let markdown = store.importImages(imports) {
-                                store.appendMarkdown(markdown)
-                            }
-                        }
-                        return true
-                    }
-                )
+            MarkdownEditor(
+                text: store.editorText,
+                noteURL: store.selectedNoteURL,
+                showSyntax: $store.showSyntax,
+                importImages: { store.importImages($0) }
+            ) { text in
+                store.updateEditorText(text)
             }
         }
     }
@@ -396,16 +282,6 @@ struct ContentView: View {
             break
         }
     }
-
-    private func toggleShell() {
-        if shellExpanded {
-            withAnimation(ShellBar.animation) {
-                shellExpanded = false
-            }
-        } else {
-            shellFocusTick += 1
-        }
-    }
 }
 
 private enum RenameTarget {
@@ -425,9 +301,8 @@ private struct KeyboardCommands: NSViewRepresentable {
     var onNewFolder: () -> Void
     var onSearch: () -> Void
     var onQuickOpen: () -> Void
-    var onTogglePreview: () -> Void
+    var onToggleSyntax: () -> Void
     var onToggleSidebar: () -> Void
-    var onToggleShell: () -> Void
     var onSave: () -> Void
     var canEdit: Bool
 
@@ -437,9 +312,8 @@ private struct KeyboardCommands: NSViewRepresentable {
         view.onNewFolder = onNewFolder
         view.onSearch = onSearch
         view.onQuickOpen = onQuickOpen
-        view.onTogglePreview = onTogglePreview
+        view.onToggleSyntax = onToggleSyntax
         view.onToggleSidebar = onToggleSidebar
-        view.onToggleShell = onToggleShell
         view.onSave = onSave
         view.canEdit = canEdit
         return view
@@ -451,9 +325,8 @@ private struct KeyboardCommands: NSViewRepresentable {
         view.onNewFolder = onNewFolder
         view.onSearch = onSearch
         view.onQuickOpen = onQuickOpen
-        view.onTogglePreview = onTogglePreview
+        view.onToggleSyntax = onToggleSyntax
         view.onToggleSidebar = onToggleSidebar
-        view.onToggleShell = onToggleShell
         view.onSave = onSave
         view.canEdit = canEdit
     }
@@ -463,9 +336,8 @@ private struct KeyboardCommands: NSViewRepresentable {
         var onNewFolder: () -> Void = {}
         var onSearch: () -> Void = {}
         var onQuickOpen: () -> Void = {}
-        var onTogglePreview: () -> Void = {}
+        var onToggleSyntax: () -> Void = {}
         var onToggleSidebar: () -> Void = {}
-        var onToggleShell: () -> Void = {}
         var onSave: () -> Void = {}
         var canEdit = false
         private var monitor: Any?
@@ -486,10 +358,6 @@ private struct KeyboardCommands: NSViewRepresentable {
                 let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-                if mods == [.control], (chars == "`" || event.keyCode == 50) {
-                    self.onToggleShell()
-                    return nil
-                }
                 if mods == [.command], chars == "n", self.canEdit {
                     self.onNewNote()
                     return nil
@@ -498,7 +366,8 @@ private struct KeyboardCommands: NSViewRepresentable {
                     self.onNewFolder()
                     return nil
                 }
-                if mods == [.command, .shift], chars == "f" {
+                // ⌃F is search; ⇧⌘F still works for muscle memory.
+                if chars == "f", mods == [.control] || mods == [.command, .shift] {
                     self.onSearch()
                     return nil
                 }
@@ -507,7 +376,7 @@ private struct KeyboardCommands: NSViewRepresentable {
                     return nil
                 }
                 if mods == [.command, .shift], chars == "p" {
-                    self.onTogglePreview()
+                    self.onToggleSyntax()
                     return nil
                 }
                 if mods == [.command], chars == "\\" {
@@ -830,94 +699,6 @@ private enum LayoutPersistence {
     }
 }
 
-private struct EditorPreviewSplit<Editor: View, Preview: View>: View {
-    @Binding var editorFraction: Double
-    var showPreview: Bool
-    @ViewBuilder var editor: Editor
-    @ViewBuilder var preview: Preview
-
-    private let minPane: CGFloat = 280
-    private let handleWidth: CGFloat = 8
-
-    var body: some View {
-        GeometryReader { geo in
-            let available = showPreview ? max(geo.size.width - handleWidth, minPane * 2) : geo.size.width
-            let minFraction = Double(minPane / available)
-            let maxFraction = 1 - minFraction
-            let fraction = min(max(editorFraction, minFraction), maxFraction)
-            let editorWidth = showPreview ? available * CGFloat(fraction) : geo.size.width
-
-            HStack(spacing: 0) {
-                editor
-                    .frame(width: editorWidth, height: geo.size.height)
-
-                if showPreview {
-                    FractionResizeHandle(
-                        fraction: $editorFraction,
-                        totalWidth: available,
-                        minFraction: minFraction,
-                        maxFraction: maxFraction
-                    )
-                    preview
-                        .frame(width: available - editorWidth, height: geo.size.height)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private struct FractionResizeHandle: View {
-    @Binding var fraction: Double
-    var totalWidth: CGFloat
-    var minFraction: Double
-    var maxFraction: Double
-
-    @State private var isHovered = false
-    @State private var isDragging = false
-    @State private var dragOrigin: Double?
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(AppTheme.divider)
-                .frame(width: 1)
-            Rectangle()
-                .fill((isHovered || isDragging) ? Color.white.opacity(0.2) : Color.clear)
-                .frame(width: 3)
-        }
-        .frame(width: 8)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
-            if hovering {
-                NSCursor.resizeLeftRight.set()
-            } else if !isDragging {
-                NSCursor.arrow.set()
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 1)
-                .onChanged { value in
-                    if dragOrigin == nil {
-                        dragOrigin = fraction
-                        isDragging = true
-                    }
-                    let next = (dragOrigin ?? fraction) + Double(value.translation.width / max(totalWidth, 1))
-                    fraction = min(maxFraction, max(minFraction, next))
-                }
-                .onEnded { _ in
-                    dragOrigin = nil
-                    isDragging = false
-                    if !isHovered {
-                        NSCursor.arrow.set()
-                    }
-                }
-        )
-    }
-}
-
 private struct SidebarResizeHandle: View {
     @Binding var width: Double
     var enabled: Bool
@@ -995,6 +776,162 @@ extension NSWindow {
     }
 }
 
+/// Puts the header — note actions on the left, search in the middle, like
+/// VS Code — inside the window's title bar. It has to live there: SwiftUI
+/// content drawn under the title bar doesn't get clicks, SwiftUI's `.toolbar`
+/// drops every entry after the first on macOS 26, and toolbar items get glass
+/// capsules drawn around them. An empty compact toolbar sets the height.
+private struct HeaderToolbarInstaller: NSViewRepresentable {
+    let store: FileStore
+
+    final class InstallerView: NSView {
+        var store: FileStore?
+        private let toolbar = NSToolbar(identifier: "classnotes.header")
+        private var header: NSView?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            install()
+        }
+
+        func install() {
+            guard let window, let store else { return }
+            if window.toolbar !== toolbar {
+                window.toolbar = toolbar
+            }
+            window.toolbarStyle = .unifiedCompact
+            guard let titlebar = window.standardWindowButton(.closeButton)?.superview else { return }
+            if header?.superview !== titlebar {
+                header?.removeFromSuperview()
+                let host = NSHostingView(rootView: HeaderBar(store: store))
+                host.frame = titlebar.bounds
+                host.autoresizingMask = [.width, .height]
+                // Below the traffic lights, so they keep their clicks.
+                titlebar.addSubview(host, positioned: .below, relativeTo: nil)
+                header = host
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> InstallerView {
+        let view = InstallerView()
+        view.store = store
+        return view
+    }
+
+    func updateNSView(_ nsView: InstallerView, context: Context) {
+        DispatchQueue.main.async { nsView.install() }
+    }
+}
+
+private struct HeaderBar: View {
+    @ObservedObject var store: FileStore
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                // Room for the traffic lights.
+                Color.clear.frame(width: 76, height: 1)
+                HeaderActions(store: store)
+                Spacer(minLength: 0)
+            }
+            if store.rootURL != nil {
+                SearchLauncher {
+                    NotificationCenter.default.post(name: .classNotesSearch, object: nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct HeaderActions: View {
+    @ObservedObject var store: FileStore
+
+    var body: some View {
+        let hasNote = store.selectedNoteURL != nil
+        HStack(spacing: 4) {
+            if hasNote {
+                Text(store.hasUnsavedChanges ? "Editing" : "Saved")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 44, alignment: .leading)
+                    .overlay(ToolTip(text: store.hasUnsavedChanges
+                        ? "Autosaves while you type, and on quit"
+                        : "All changes saved to disk"))
+            }
+
+            HeaderIconButton(systemName: "folder.badge.gearshape", help: "Choose notes folder (⇧⌘O)") {
+                store.pickNotesFolder()
+            }
+
+            HeaderIconButton(systemName: "folder", help: "Reveal in Finder") {
+                if let url = store.selectedNoteURL {
+                    store.revealInFinder(url)
+                }
+            }
+            .disabled(!hasNote)
+
+            HeaderIconButton(systemName: "arrow.up.forward.app", help: "Open in default editor") {
+                if let url = store.selectedNoteURL {
+                    store.openInDefaultEditor(url)
+                }
+            }
+            .disabled(!hasNote)
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+/// Icon button for the header bar, with a hover highlight and a tooltip.
+private struct HeaderIconButton: View {
+    let systemName: String
+    let help: String
+    var isActive = false
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12.5))
+                .foregroundStyle(isActive || (isHovered && isEnabled) ? .primary : .secondary)
+                .frame(width: 26, height: 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.white.opacity(isHovered && isEnabled ? 0.1 : 0))
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.4)
+        .onHover { isHovered = $0 }
+        .overlay(ToolTip(text: help))
+        .accessibilityLabel(help)
+    }
+}
+
+/// An AppKit tooltip. SwiftUI's `.help` doesn't show for toolbar items.
+struct ToolTip: NSViewRepresentable {
+    let text: String
+
+    final class TipView: NSView {
+        // Clicks pass through to the control underneath; only hovering stops here.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = TipView()
+        view.toolTip = text
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        nsView.toolTip = text
+    }
+}
+
 enum AppTheme {
     /// Light wash over window glass so wallpaper still reads through, like Cursor.
     static let frost = Color(red: 10 / 255, green: 12 / 255, blue: 18 / 255).opacity(0.48)
@@ -1015,15 +952,4 @@ enum AppTheme {
     static let selection = Color.white.opacity(0.10)
     static let divider = Color.white.opacity(0.12)
     static let heading = strong
-}
-
-private struct HideWindowTitle: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content.toolbar(removing: .title)
-        } else {
-            content
-        }
-    }
 }

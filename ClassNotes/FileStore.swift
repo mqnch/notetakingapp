@@ -8,13 +8,13 @@ final class FileStore: ObservableObject {
     @Published private(set) var folders: [NoteFolder] = []
     @Published private(set) var notes: [Note] = []
     @Published var selectedNoteURL: URL?
-    @Published var editorText: String = ""
-    @Published var showPreview: Bool = {
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: "showPreview") == nil { return true }
-        return defaults.bool(forKey: "showPreview")
-    }() {
-        didSet { UserDefaults.standard.set(showPreview, forKey: Self.showPreviewKey) }
+    /// The open note's text as last typed. Not published: views pick it up
+    /// when the selected note changes, and publishing every keystroke would
+    /// re-render the whole window for each character.
+    private(set) var editorText: String = ""
+    /// Show raw Markdown syntax on every line, not just the one being edited.
+    @Published var showSyntax: Bool = UserDefaults.standard.bool(forKey: "showSyntax") {
+        didSet { UserDefaults.standard.set(showSyntax, forKey: Self.showSyntaxKey) }
     }
     @Published var errorMessage: String?
     @Published private(set) var hasUnsavedChanges = false
@@ -39,7 +39,7 @@ final class FileStore: ObservableObject {
 
     private static let bookmarkKey = "notesRootBookmark"
     private static let lastNoteKey = "lastOpenedNotePath"
-    private static let showPreviewKey = "showPreview"
+    private static let showSyntaxKey = "showSyntax"
     private static let autosaveDelayNanoseconds: UInt64 = 600_000_000
 
     init() {
@@ -220,8 +220,13 @@ final class FileStore: ObservableObject {
 
     func updateEditorText(_ text: String) {
         editorText = text
-        hasUnsavedChanges = text != diskText
-        if hasUnsavedChanges {
+        // Only publish when the flag flips; every @Published write redraws
+        // every view observing the store.
+        let unsaved = text != diskText
+        if hasUnsavedChanges != unsaved {
+            hasUnsavedChanges = unsaved
+        }
+        if unsaved {
             scheduleAutosave()
         } else {
             autosaveTask?.cancel()
@@ -246,20 +251,6 @@ final class FileStore: ObservableObject {
 
         guard !lines.isEmpty else { return nil }
         return lines.joined(separator: "\n\n")
-    }
-
-    func appendMarkdown(_ snippet: String) {
-        let insertion: String
-        if editorText.isEmpty {
-            insertion = snippet + "\n"
-        } else if editorText.hasSuffix("\n\n") {
-            insertion = editorText + snippet + "\n"
-        } else if editorText.hasSuffix("\n") {
-            insertion = editorText + "\n" + snippet + "\n"
-        } else {
-            insertion = editorText + "\n\n" + snippet + "\n"
-        }
-        updateEditorText(insertion)
     }
 
     private func importOneImage(_ item: ImageImport) throws -> String {
@@ -557,103 +548,6 @@ final class FileStore: ObservableObject {
             errorMessage = "Could not move folder: \(error.localizedDescription)"
             return nil
         }
-    }
-
-    // MARK: - Search
-
-    func search(query: String) -> [Note] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return notes }
-
-        return notes.filter { note in
-            if note.relativePath.localizedCaseInsensitiveContains(q) {
-                return true
-            }
-            if let contents = try? String(contentsOf: note.url, encoding: .utf8) {
-                return contents.localizedCaseInsensitiveContains(q)
-            }
-            return false
-        }
-    }
-
-    /// Title/path filter only — does not read file contents.
-    func findNotes(matching query: String) -> [Note] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return notes }
-        return notes.filter { $0.relativePath.localizedCaseInsensitiveContains(q) }
-    }
-
-    // MARK: - Vault paths (notes shell)
-
-    func listing(in relativeFolder: String) -> (folders: [NoteFolder], notes: [Note]) {
-        if relativeFolder.isEmpty {
-            return (folders, notes.filter(\.folder.isEmpty))
-        }
-        guard let folder = folder(at: relativeFolder) else { return ([], []) }
-        return (folder.children, folder.notes)
-    }
-
-    func folder(at path: String) -> NoteFolder? {
-        let parts = path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
-        guard !parts.isEmpty else { return nil }
-        var level = folders
-        var match: NoteFolder?
-        for part in parts {
-            guard let next = level.first(where: { $0.name.caseInsensitiveCompare(part) == .orderedSame }) else {
-                return nil
-            }
-            match = next
-            level = next.children
-        }
-        return match
-    }
-
-    func note(at path: String) -> Note? {
-        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !trimmed.isEmpty else { return nil }
-        let withoutExt = Self.stripMarkdownExtension(trimmed)
-        return notes.first { $0.relativePath.caseInsensitiveCompare(withoutExt) == .orderedSame }
-    }
-
-    func vaultItemExists(_ path: String) -> Bool {
-        path.isEmpty || folder(at: path) != nil || note(at: path) != nil
-    }
-
-    func createFolderPath(_ relativePath: String) {
-        guard let root = rootURL else {
-            errorMessage = "Choose a notes folder first."
-            return
-        }
-
-        let trimmed = relativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !trimmed.isEmpty else { return }
-        let directory = root.appendingPathComponent(trimmed, isDirectory: true)
-        let rootPath = root.standardizedFileURL.path
-        let destPath = directory.standardizedFileURL.path
-        guard destPath == rootPath || destPath.hasPrefix(rootPath.hasSuffix("/") ? rootPath : rootPath + "/") else {
-            errorMessage = "Path is outside the notes folder."
-            return
-        }
-
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            refreshTree()
-        } catch {
-            errorMessage = "Could not create folder: \(error.localizedDescription)"
-        }
-    }
-
-    func consumeErrorMessage() -> String? {
-        let message = errorMessage
-        errorMessage = nil
-        return message
-    }
-
-    static func stripMarkdownExtension(_ path: String) -> String {
-        if path.lowercased().hasSuffix(".md") {
-            return String(path.dropLast(3))
-        }
-        return path
     }
 
     // MARK: - Helpers

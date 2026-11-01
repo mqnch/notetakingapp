@@ -74,15 +74,15 @@ struct ClassNotesApp: App {
                 Button("Search Notes…") {
                     NotificationCenter.default.post(name: .classNotesSearch, object: nil)
                 }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .keyboardShortcut("f", modifiers: .control)
 
                 Button("Quick Open…") {
                     NotificationCenter.default.post(name: .classNotesQuickOpen, object: nil)
                 }
                 .keyboardShortcut("p", modifiers: .command)
 
-                Button("Toggle Preview") {
-                    store.showPreview.toggle()
+                Button(store.showSyntax ? "Hide Markdown Syntax" : "Show Markdown Syntax") {
+                    store.showSyntax.toggle()
                 }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
 
@@ -95,10 +95,6 @@ struct ClassNotesApp: App {
                 }
                 .keyboardShortcut("\\", modifiers: .command)
 
-                Button("Focus Notes Shell") {
-                    NotificationCenter.default.post(name: .classNotesToggleShell, object: nil)
-                }
-                .keyboardShortcut("`", modifiers: .control)
 
                 Divider()
 
@@ -127,6 +123,70 @@ struct ClassNotesApp: App {
                     NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownItalic(_:)), to: nil, from: nil)
                 }
                 .keyboardShortcut("i", modifiers: .command)
+
+                Button("Strikethrough") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownStrikethrough(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("x", modifiers: [.command, .shift])
+
+                Button("Highlight") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownHighlight(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+
+                Button("Inline Code") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownCode(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("e", modifiers: .command)
+
+                Button("Code Block") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownCodeBlock(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+
+                Button("Link") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownLink(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
+                Divider()
+
+                Button("Heading 1") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyHeading1(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("1", modifiers: .command)
+
+                Button("Heading 2") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyHeading2(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("2", modifiers: .command)
+
+                Button("Heading 3") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyHeading3(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("3", modifiers: .command)
+
+                Button("Plain Text") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyBodyText(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("0", modifiers: .command)
+
+                Divider()
+
+                Button("Bulleted List") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.toggleBulletList(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("8", modifiers: [.command, .shift])
+
+                Button("Checklist") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.toggleChecklist(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+
+                Button("Check / Uncheck Task") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.toggleTaskDone(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut(.return, modifiers: .command)
             }
         }
     }
@@ -137,8 +197,8 @@ extension Notification.Name {
     static let classNotesQuickOpen = Notification.Name("classNotesQuickOpen")
     static let classNotesNewFolder = Notification.Name("classNotesNewFolder")
     static let classNotesNewNote = Notification.Name("classNotesNewNote")
-    static let classNotesToggleShell = Notification.Name("classNotesToggleShell")
-    static let classNotesEditorFocused = Notification.Name("classNotesEditorFocused")
+    /// Select and show the first occurrence of the posted string in the open note.
+    static let classNotesRevealText = Notification.Name("classNotesRevealText")
 }
 
 private struct WindowContainerGlass: ViewModifier {
