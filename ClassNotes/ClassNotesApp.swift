@@ -144,6 +144,11 @@ struct ClassNotesApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .option])
 
+                Button("Math") {
+                    NSApp.sendAction(#selector(ImageAwareTextView.applyMath(_:)), to: nil, from: nil)
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+
                 Button("Link") {
                     NSApp.sendAction(#selector(ImageAwareTextView.applyMarkdownLink(_:)), to: nil, from: nil)
                 }

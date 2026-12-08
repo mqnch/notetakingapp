@@ -101,8 +101,9 @@ private struct EditorTextView: NSViewRepresentable {
             .backgroundColor: NSColor.white.withAlphaComponent(0.18)
         ]
         textView.noteURL = noteURL
-        textView.codeFence = { [weak coordinator = context.coordinator] location in
-            coordinator?.styler.fence(containing: location)
+        textView.codeFence = { [weak coordinator = context.coordinator, weak textView] location in
+            guard let textView else { return nil }
+            return coordinator?.styler.fence(containing: location, in: textView.string as NSString)
         }
         context.coordinator.styler.revealAll = showSyntax
         context.coordinator.styler.baseURL = noteURL?.deletingLastPathComponent()
@@ -464,7 +465,7 @@ private struct EditorTextView: NSViewRepresentable {
                 lastEditKind = nil
             }
             styler.selectionChanged(textView)
-            parent.stats.updateCaret(in: textView, fence: styler.fence(containing: textView.selectedRange().location))
+            parent.stats.updateCaret(in: textView, fence: styler.fence(containing: textView.selectedRange().location, in: textView.string as NSString))
         }
 
         /// Word counts walk the whole note, so while typing they wait for a pause.
@@ -992,6 +993,31 @@ final class ImageAwareTextView: NSTextView {
         let prefix = isBlank || sel.location == line.location ? "" : "\n"
         insertText(prefix + "```\n\n```", replacementRange: sel)
         setSelectedRange(NSRange(location: sel.location + nsLen(prefix) + 4, length: 0))
+    }
+
+    /// Selected text becomes inline math; on an empty line this starts a
+    /// `$$` display block, and mid-line it inserts an empty `$…$`.
+    @objc func applyMath(_ sender: Any?) {
+        let sel = selectedRange()
+        let ns = string as NSString
+        if sel.length > 0 {
+            let selected = ns.substring(with: sel)
+            if selected.contains("\n") {
+                insertText("$$\n" + selected + "\n$$", replacementRange: sel)
+                setSelectedRange(NSRange(location: sel.location + 3, length: nsLen(selected)))
+            } else {
+                _ = wrapPair(open: "$", close: "$")
+            }
+            return
+        }
+        let line = ns.lineRange(for: sel)
+        let isBlank = ns.substring(with: line).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if isBlank {
+            insertText("$$\n\n$$", replacementRange: sel)
+            setSelectedRange(NSRange(location: sel.location + 3, length: 0))
+        } else {
+            insertPair(open: "$", close: "$")
+        }
     }
 
     @objc func applyHeading1(_ sender: Any?) { setLinePrefix(heading: 1) }

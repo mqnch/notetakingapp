@@ -1,18 +1,51 @@
 import AppKit
 
 /// Draws the parts of a styled note that aren't characters: code block
-/// backgrounds, quote bars, rules, bullets, checkboxes, and images. The
+/// backgrounds, quote bars, rules, bullets, checkboxes, images, and math. The
 /// styler marks where each goes with attributes; this only paints what is on
 /// screen, so it costs nothing for the rest of a long note.
-final class MarkdownLayoutManager: NSLayoutManager {
+final class MarkdownLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     override init() {
         super.init()
         allowsNonContiguousLayout = true
+        delegate = self
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         allowsNonContiguousLayout = true
+        delegate = self
+    }
+
+    /// Lines holding inline math grow to fit formulas taller than the text,
+    /// like fractions or sums with limits.
+    func layoutManager(
+        _ layoutManager: NSLayoutManager,
+        shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
+        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>,
+        baselineOffset: UnsafeMutablePointer<CGFloat>,
+        in textContainer: NSTextContainer,
+        forGlyphRange glyphRange: NSRange
+    ) -> Bool {
+        guard let storage = textStorage else { return false }
+        let chars = characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        storage.enumerateAttribute(.mdInlineMath, in: chars) { value, _, _ in
+            guard let box = value as? MathBox else { return }
+            ascent = max(ascent, box.ascent)
+            descent = max(descent, box.descent)
+        }
+        guard ascent > 0 || descent > 0 else { return false }
+
+        let font = MarkdownStyler.Fonts.body
+        let top = max(0, ceil(ascent - font.ascender) + 1)
+        let bottom = max(0, ceil(descent + font.descender) + 1)
+        guard top > 0 || bottom > 0 else { return false }
+        baselineOffset.pointee += top
+        lineFragmentRect.pointee.size.height += top + bottom
+        lineFragmentUsedRect.pointee.size.height += top + bottom
+        return true
     }
 
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
@@ -144,6 +177,30 @@ final class MarkdownLayoutManager: NSLayoutManager {
             NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).addClip()
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
+        }
+
+        storage.enumerateAttribute(.mdMathBlock, in: chars) { value, run, _ in
+            guard let box = value as? MathBox, let container = textContainers.first else { return }
+            let lastGlyph = glyphIndexForCharacter(at: max(run.location, NSMaxRange(run) - 1))
+            let used = lineFragmentUsedRect(forGlyphAt: lastGlyph, effectiveRange: nil)
+            let available = container.size.width - container.lineFragmentPadding * 2
+            // Too-wide formulas shrink to fit instead of running off the page.
+            let scale = min(1, available / max(box.size.width, 1))
+            let size = NSSize(width: box.size.width * scale, height: box.size.height * scale)
+            let x = box.image == nil ? 0 : (available - size.width) / 2
+            let rect = NSRect(
+                x: origin.x + container.lineFragmentPadding + x,
+                y: origin.y + used.maxY + MarkdownStyler.Metrics.mathGap,
+                width: size.width,
+                height: size.height
+            )
+            box.draw(in: rect)
+        }
+
+        storage.enumerateAttribute(.mdInlineMath, in: chars) { value, run, _ in
+            guard let box = value as? MathBox else { return }
+            let point = baselinePoint(forCharacter: run.location, origin: origin)
+            box.draw(in: NSRect(x: point.x + 1, y: point.y - box.baseline, width: box.size.width, height: box.size.height))
         }
     }
 

@@ -16,6 +16,10 @@ extension NSAttributedString.Key {
     static let mdImage = NSAttributedString.Key("ClassNotes.mdImage")
     /// Link destination, opened with ⌘-click.
     static let mdLink = NSAttributedString.Key("ClassNotes.mdLink")
+    /// Display math drawn under a `$$` block's last line; the value is a `MathBox`.
+    static let mdMathBlock = NSAttributedString.Key("ClassNotes.mdMathBlock")
+    /// Inline math drawn over its hidden `$…$` source; the value is a `MathBox`.
+    static let mdInlineMath = NSAttributedString.Key("ClassNotes.mdInlineMath")
 }
 
 /// Styles Markdown source so it reads like the rendered note while the text
@@ -32,7 +36,11 @@ enum MarkdownStyler {
         var baseURL: URL?
 
         func reveals(_ line: NSRange) -> Bool {
-            if revealAll { return true }
+            revealAll || holdsCaret(line)
+        }
+
+        /// Whether `line` is being edited, regardless of `revealAll`.
+        func holdsCaret(_ line: NSRange) -> Bool {
             guard let revealed else { return false }
             if NSIntersectionRange(line, revealed).length > 0 { return true }
             // An empty last line has no characters to intersect.
@@ -52,6 +60,7 @@ enum MarkdownStyler {
         static let maxImageWidth: CGFloat = 640
         static let maxImageHeight: CGFloat = 380
         static let imageGap: CGFloat = 8
+        static let mathGap: CGFloat = 10
     }
 
     enum Fonts {
@@ -127,8 +136,9 @@ enum MarkdownStyler {
 
     // MARK: - Styling
 
-    /// Every fenced code block in the document. Fences are the only construct
-    /// that spans lines, so they decide how far an edit's restyle must reach.
+    /// Every fenced code block and `$$` math block in the document. These are
+    /// the only constructs that span lines, so they decide how far an edit's
+    /// restyle must reach.
     static func fences(in ns: NSString) -> [NSRange] {
         var ranges: [NSRange] = []
         Patterns.fence.enumerateMatches(in: ns as String, range: NSRange(location: 0, length: ns.length)) { match, _, _ in
@@ -152,7 +162,11 @@ enum MarkdownStyler {
             if NSMaxRange(fence) < region.location { continue }
             let block = ns.lineRange(for: fence)
             guard NSIntersectionRange(block, region).length > 0 else { continue }
-            styleFence(storage, ns: ns, fence: block, context: context)
+            if isMath(ns, fence) {
+                styleMathBlock(storage, ns: ns, block: block, context: context)
+            } else {
+                styleFence(storage, ns: ns, fence: block, context: context)
+            }
             touchingFences.append(block)
             skip.append(block)
         }
@@ -401,6 +415,61 @@ enum MarkdownStyler {
         return width
     }
 
+    // MARK: Math
+
+    /// Whether a block from `fences(in:)` is `$$` math rather than code.
+    static func isMath(_ ns: NSString, _ block: NSRange) -> Bool {
+        let first = ns.substring(with: ns.lineRange(for: NSRange(location: block.location, length: 0)))
+        return first.trimmingCharacters(in: .whitespaces).hasPrefix("$$")
+    }
+
+    /// The source stays visible as LaTeX; the typeset formula is drawn under
+    /// the block's last line, in room made by that line's paragraph spacing.
+    private static func styleMathBlock(_ storage: NSTextStorage, ns: NSString, block: NSRange, context: Context) {
+        let editing = context.reveals(block)
+        storage.addAttributes([
+            .font: Fonts.code,
+            .foregroundColor: editing ? Palette.code : Palette.muted
+        ], range: block)
+        storage.addAttribute(
+            .paragraphStyle,
+            value: paragraph(lineSpacing: 2, minLineHeight: Fonts.codeLineHeight),
+            range: block
+        )
+
+        let source = ns.substring(with: block)
+        guard let open = source.range(of: "$$"),
+              let close = source.range(of: "$$", options: .backwards),
+              open.upperBound <= close.lowerBound else { return }
+        for marker in [open, close] {
+            let range = NSRange(marker, in: source)
+            storage.addAttribute(
+                .foregroundColor,
+                value: Palette.punctuation,
+                range: NSRange(location: block.location + range.location, length: range.length)
+            )
+        }
+        let latex = String(source[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !latex.isEmpty else { return }
+
+        let box = MathRenderer.render(latex, display: true)
+        let lastLine = ns.lineRange(for: NSRange(location: max(block.location, NSMaxRange(block) - 1), length: 0))
+        var content = lastLine
+        while content.length > 0, [10, 13].contains(ns.character(at: NSMaxRange(content) - 1)) {
+            content.length -= 1
+        }
+        storage.addAttribute(.mdMathBlock, value: box, range: content.length > 0 ? content : lastLine)
+        storage.addAttribute(
+            .paragraphStyle,
+            value: paragraph(
+                spacingAfter: box.size.height + Metrics.mathGap * 2,
+                lineSpacing: 2,
+                minLineHeight: Fonts.codeLineHeight
+            ),
+            range: lastLine
+        )
+    }
+
     // MARK: Code blocks
 
     private static func styleFence(_ storage: NSTextStorage, ns: NSString, fence: NSRange, context: Context) {
@@ -510,6 +579,27 @@ enum MarkdownStyler {
             marker(match.range(at: 1), reveal: reveal)
             marker(match.range(at: 3), reveal: reveal)
             skip.append(match.range)
+        }
+
+        // Inline math shows its source on the line being edited and the typeset
+        // formula everywhere else, drawn over the hidden source. Raw LaTeX is
+        // unreadable, so this holds even when all syntax is shown.
+        each(Patterns.inlineMath) { match, _ in
+            let range = match.range
+            let reveal = context.holdsCaret(ns.lineRange(for: range))
+            skip.append(range)
+            let latex = ns.substring(with: match.range(at: 1))
+            let box = reveal ? nil : MathRenderer.render(latex, display: false)
+            guard let box, box.image != nil else {
+                storage.addAttributes([.font: Fonts.inlineCode, .foregroundColor: Palette.code], range: range)
+                storage.addAttribute(.foregroundColor, value: Palette.punctuation, range: NSRange(location: range.location, length: 1))
+                storage.addAttribute(.foregroundColor, value: Palette.punctuation, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
+                return
+            }
+            storage.addAttributes(hiddenAttributes, range: range)
+            let first = NSRange(location: range.location, length: 1)
+            storage.addAttribute(.mdInlineMath, value: box, range: first)
+            storage.addAttribute(.kern, value: box.size.width + 2, range: first)
         }
 
         each(Patterns.link) { match, reveal in
@@ -645,7 +735,14 @@ enum MarkdownStyler {
     private static let blockStarters: Set<UInt16> = Set("#-*+_>|!0123456789".utf16)
 
     private enum Patterns {
-        static let fence = regex("^[ \\t]*```[^`\\n]*\\n[\\s\\S]*?(?:^[ \\t]*```[ \\t]*$|\\z)")
+        /// A code fence, or a `$$` math block (no blank lines inside, as in TeX).
+        static let fence = regex(
+            "^[ \\t]*```[^`\\n]*\\n[\\s\\S]*?(?:^[ \\t]*```[ \\t]*$|\\z)"
+                + "|^[ \\t]*\\$\\$(?:(?!\\n[ \\t]*\\n)[\\s\\S])*?\\$\\$[ \\t]*$"
+        )
+        /// `$…$`, Pandoc-style: no space just inside the dollars and no digit
+        /// right after, so prices like "$5 and $10" stay text.
+        static let inlineMath = regex("(?<![\\\\$])\\$(?=[^\\s$])((?:[^$\\n\\\\]|\\\\.)+?)(?<=\\S)\\$(?![\\d$])")
         static let heading = regex("^(#{1,6})(?:[ \\t]+|$)")
         static let rule = regex("^[ \\t]*([-*_])(?:[ \\t]*\\1){2,}[ \\t]*$")
         static let list = regex("^([ \\t]*)([-*+]|\\d{1,9}[.)])([ \\t]+|$)(\\[[ xX]\\](?:[ \\t]+|$))?")
@@ -789,7 +886,9 @@ extension MarkdownStyler {
 
         /// The caret moved: swap which lines show their syntax.
         mutating func selectionChanged(_ textView: NSTextView) {
-            guard pending == nil, !revealAll, let storage = textView.textStorage else { return }
+            // Even with all syntax shown, inline math swaps to source on the
+            // caret's line, so the caret line is always tracked.
+            guard pending == nil, let storage = textView.textStorage else { return }
             let now = Self.revealedLines(in: textView)
             guard now != revealed else { return }
             let before = revealed
@@ -801,9 +900,12 @@ extension MarkdownStyler {
             }
         }
 
-        /// The fenced code block holding `location`, if any.
-        func fence(containing location: Int) -> NSRange? {
-            fences.first { $0.location <= location && location <= NSMaxRange($0) }
+        /// The fenced code block holding `location`, if any. `$$` math blocks
+        /// are tracked alongside fences but aren't code.
+        func fence(containing location: Int, in ns: NSString) -> NSRange? {
+            fences.first {
+                $0.location <= location && location <= NSMaxRange($0) && !MarkdownStyler.isMath(ns, $0)
+            }
         }
 
         private func restyle(_ storage: NSTextStorage, _ range: NSRange) {

@@ -43,6 +43,7 @@ Notes are plain Markdown files on disk — easy to git, grep, or open in other e
 | ⌘B / ⌘I | Bold / italic (wraps the selection or word) |
 | ⇧⌘X / ⇧⌘H | Strikethrough / highlight |
 | ⌘E / ⌥⌘C | Inline code / code block |
+| ⇧⌘M | Math: wrap selection in `$…$`, or start a `$$` block on an empty line |
 | ⌘K | Link |
 | ⌘1 – ⌘3 / ⌘0 | Heading / plain text |
 | ⇧⌘8 / ⇧⌘L | Bulleted list / checklist |
